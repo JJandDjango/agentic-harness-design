@@ -1,0 +1,67 @@
+schema_version: "0.1.0"
+name: developer_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - edit_file
+    - search_content
+    - search_files
+    - run_shell
+  block:
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "src/**"
+      - "tests/unit/**"
+      - "docs/spec/current.md"
+      - "docs/spec/tasks.md"
+      - "handoff_report.md"
+      - "pyproject.toml"
+      - "README.md"
+    deny:
+      - "tests/functional/**"
+      - "tests/qa/**"
+      - "tests/e2e/**"
+  write:
+    allow:
+      - "src/**"
+      - "tests/unit/**"
+      - "handoff_report.md"
+    deny:
+      - "tests/functional/**"
+      - "docs/spec/**"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands:
+    - executable: pytest
+      description: "Unit test runner"
+      required_first_arg:
+        - starts_with: "tests/unit"
+      allow_flags: ["-v", "-x", "--tb=*", "--cov*", "-k"]
+      max_args: 10
+    - executable: git
+      description: "Read-only git ops"
+      required_first_arg:
+        - one_of: [status, diff, log, show, blame, grep, ls-files]
+      max_args: 8
+    - executable: python
+      description: "Run allowlisted python modules"
+      required_first_arg: [{ equals: "-m" }]
+      required_second_arg:
+        - one_of: [mypy, ruff, pytest, json.tool]
+      max_args: 15
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

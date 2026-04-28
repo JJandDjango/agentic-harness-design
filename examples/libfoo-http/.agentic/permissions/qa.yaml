@@ -1,0 +1,54 @@
+schema_version: "0.1.0"
+name: qa_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - edit_file
+    - search_content
+    - search_files
+    - run_shell
+  block:
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "tests/functional/**"
+      - "tests/qa/**"
+      - "tests/e2e/**"
+      - "docs/spec/current.md"
+      - "handoff_report.md"
+    deny:
+      - "src/**"
+      - "tests/unit/**"
+  write:
+    allow:
+      - "tests/functional/**"
+      - "tests/qa/**"
+      - "handoff_report.md"
+    deny:
+      - "src/**"
+      - "tests/unit/**"
+      - "docs/spec/**"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands:
+    - executable: pytest
+      description: "Functional test runner"
+      required_first_arg:
+        - starts_with: "tests/functional"
+      allow_flags: ["-v", "-x", "--tb=*", "-k"]
+      max_args: 10
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

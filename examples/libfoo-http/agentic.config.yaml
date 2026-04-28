@@ -1,0 +1,840 @@
+# agentic.config.yaml
+# Single source of truth for the agentic harness.
+# CLAUDE.md, GEMINI.md, AGENTS.md all point at this file.
+
+schema_version: "0.1.0"                # pre-1.0 = unstable, no migration shims
+
+project:
+  name: libfoo-http
+  version: "0.3.0"
+  description: "Minimal async HTTP client with retry semantics"
+  root: "."                            # implicit; overridable for multi-repo
+
+# -----------------------------------------------------------------------------
+# Path conventions. Harness and agents resolve paths relative to project.root.
+# -----------------------------------------------------------------------------
+paths:
+  handoff: "./handoff_report.md"       # canonical handoff, overridable per-invocation
+  spec_doc: "./docs/spec/current.md"
+  task_list: "./docs/spec/tasks.md"
+  agent_prompts_dir: "./.agentic/agents"
+  validator_prompts_dir: "./.agentic/validators"
+  permissions_dir: "./.agentic/permissions"
+  runtime_dir: "./.agentic/runtime"    # heartbeats, lockfiles, child-thread state
+  metrics_dir: "./.agentic/metrics"    # fitness emission (used by L4 later)
+  archive_dir: "./docs/spec/archive"
+
+# -----------------------------------------------------------------------------
+# LLM-agnostic capability layer. Each logical operation maps to provider
+# tool names. Permissions reference capabilities by logical name, never by
+# provider-specific tool name.
+# -----------------------------------------------------------------------------
+capabilities:
+  read_file:
+    description: "Read file contents from a path"
+    provider_bindings:
+      claude: "Read"
+      openai: "fs_read_file"
+      gemini: "read_file"
+  write_file:
+    provider_bindings: { claude: "Write", openai: "fs_write_file", gemini: "write_file" }
+  edit_file:
+    provider_bindings: { claude: "Edit", openai: "fs_edit_file", gemini: "edit_file" }
+  run_shell:
+    provider_bindings: { claude: "Bash", openai: "shell_exec", gemini: "run_shell_command" }
+  search_content:
+    provider_bindings: { claude: "Grep", openai: "fs_grep", gemini: "grep" }
+  search_files:
+    provider_bindings: { claude: "Glob", openai: "fs_glob", gemini: "glob" }
+  web_fetch:
+    provider_bindings: { claude: "WebFetch", openai: "web_fetch", gemini: "fetch_url" }
+  spawn_thread:                         # composition capability
+    description: "Create a child thread instance"
+    provider_bindings: { claude: "__spawn", openai: "__spawn", gemini: "__spawn" }
+
+# -----------------------------------------------------------------------------
+# Agent definitions. Each agent has a prompt file, a model, a permission ref,
+# and declares whether it is interactive or headless.
+# -----------------------------------------------------------------------------
+agents:
+  - name: orchestrator
+    role: orchestrator
+    mode: interactive
+    model: "claude-opus-4-7"
+    prompt_file: "./.agentic/agents/orchestrator.md"
+    permissions: orchestrator_perms
+
+  - name: spec_gen
+    role: spec_generator
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/agents/spec-gen.md"
+    permissions: spec_gen_perms
+
+  - name: spec_validator
+    role: validator
+    validator_mode: spec
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/validators/spec-mode.md"
+    permissions: validator_spec_perms
+
+  - name: developer
+    role: developer
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/agents/developer.md"
+    permissions: developer_perms
+
+  - name: qa
+    role: qa
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/agents/qa.md"
+    permissions: qa_perms
+
+  - name: impl_validator
+    role: validator
+    validator_mode: impl
+    mode: headless
+    model: "claude-sonnet-4-6"
+    prompt_file: "./.agentic/validators/impl-mode.md"
+    permissions: validator_impl_perms
+
+  - name: researcher
+    role: researcher
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/agents/researcher.md"
+    permissions: researcher_perms
+
+  - name: auditor
+    role: auditor
+    mode: headless
+    model: "claude-sonnet-4-7"
+    prompt_file: "./.agentic/agents/auditor.md"
+    permissions: auditor_perms
+
+  # docs/Passes 2+3 — LLM agents spawned by the `agentic.docs.generate`
+  # Python driver (Option B). Not reachable from `dev_orchestrator`;
+  # driver calls `HarnessSpawner.spawn(<thread_type>, spawn_args=...)`
+  # directly. See designs/docs_passes_2_3_delta.md §0.
+
+  - name: doc_folder_summarizer
+    role: developer
+    mode: headless
+    model: "claude-haiku-4-5-20251001"
+    prompt_file: "./.agentic/agents/doc-folder-summarizer.md"
+    permissions: doc_folder_summarizer_perms
+
+  - name: doc_project_overviewer
+    role: developer
+    mode: headless
+    model: "claude-sonnet-4-6"
+    prompt_file: "./.agentic/agents/doc-project-overviewer.md"
+    permissions: doc_project_overviewer_perms
+
+  - name: doc_folder_ties_in_writer
+    role: developer
+    mode: headless
+    model: "claude-haiku-4-5-20251001"
+    prompt_file: "./.agentic/agents/doc-folder-ties-in-writer.md"
+    permissions: doc_folder_ties_in_writer_perms
+
+# -----------------------------------------------------------------------------
+# Thread definitions. `root_thread` names the entry point. All other threads
+# must be spawnable_as_child from at least one parent or they are dead code.
+# -----------------------------------------------------------------------------
+root_thread: dev_orchestrator
+
+threads:
+
+  # ---------------------------------------------------------------------------
+  # The root. Interactive Orchestrator, Big-capable (spawns dev/research/audit).
+  # Graph shape because stage transitions depend on user intent.
+  # ---------------------------------------------------------------------------
+  dev_orchestrator:
+    description: "Root thread. Interviews user, picks features, spawns work threads, handles escalations."
+    axes:
+      shape: graph
+      autonomy: bookended
+      composition: big
+    agent: orchestrator
+    can_spawn: [dev, research, audit]
+    spawnable_as_child: false
+    supervision: { $include: "./.agentic/supervision/orchestrator.yaml" }
+
+    stages:
+      - id: interview
+        agent: orchestrator
+        type: interactive
+        description: "Build initial spec if missing"
+        output_artifact: initial_spec
+        transitions: { on_complete: pick_feature }
+
+      - id: pick_feature
+        agent: orchestrator
+        type: interactive
+        description: "Decide what work to do next and which thread to run"
+        output_artifact: feature_decision
+        transitions:
+          on_dev_feature: spawn_dev
+          on_research_request: spawn_research
+          on_audit_request: spawn_audit
+          on_session_done: exit
+
+      - id: spawn_dev
+        type: spawn
+        child_thread: dev
+        transitions:
+          on_child_complete: pick_feature
+          on_child_spec_defect: handle_defect
+          on_child_stuck: handle_stuck_child
+          on_child_escalation: handle_defect
+
+      - id: spawn_research
+        type: spawn
+        child_thread: research
+        transitions:
+          on_child_complete: pick_feature
+          on_child_stuck: handle_stuck_child
+
+      - id: spawn_audit
+        type: spawn
+        child_thread: audit
+        transitions:
+          on_child_complete: pick_feature
+          on_child_stuck: handle_stuck_child
+
+      - id: handle_defect
+        agent: orchestrator
+        type: interactive
+        description: "User decides how to resolve a spec defect or child escalation"
+        output_artifact: defect_resolution
+        transitions: { on_complete: pick_feature }
+
+      - id: handle_stuck_child
+        agent: orchestrator
+        type: interactive
+        description: "User decides: restart child, kill, or intervene"
+        output_artifact: stuck_resolution
+        transitions: { on_complete: pick_feature }
+
+      - id: exit
+        type: terminal
+
+  # ---------------------------------------------------------------------------
+  # Dev thread. Chained + mostly zero-touch + Big-capable (can sub-spawn itself
+  # for multi-sub-feature decomposition).
+  # ---------------------------------------------------------------------------
+  dev:
+    description: "Implements a feature: spec → validate → (dev → qa → validate)* → done"
+    axes:
+      shape: chained
+      autonomy: zero_touch
+      composition: big
+    can_spawn: [dev]                   # recursive: sub-features become child dev threads
+    spawnable_as_child: true
+    supervision: { $include: "./.agentic/supervision/dev.yaml" }
+
+    stages:
+      - id: spec_gen
+        agent: spec_gen
+        produces: [spec_doc, task_list, "subfeature_manifest?"]   # "?" suffix = optional artifact (quoted in YAML flow syntax)
+        transitions: { on_complete: user_review }
+
+      - id: user_review
+        agent: orchestrator
+        type: checkpoint
+        description: "Surface spec + task list to user for sign-off before first dev pass"
+        surfaces: [spec_doc, task_list]
+        actions: [approve, reject, request_changes]
+        transitions: { on_complete: spec_validate }
+
+      - id: spec_validate
+        agent: spec_validator
+        transitions:
+          on_pass: decompose_spawn
+          on_fail: spec_gen_retry
+
+      - id: spec_gen_retry
+        agent: spec_gen
+        retry_of: spec_gen
+        max_retries: 3
+        transitions:
+          on_complete: spec_validate
+          on_exhausted: emit_spec_defect
+
+      - id: decompose_spawn
+        type: spawn_each
+        child_thread: dev
+        iterator: subfeature_manifest        # optional artifact from spec_gen
+        skip_if_empty: true                  # no manifest = fall through to dev_pick_task
+        execution: sequential                # v0.1 only. Parallel lands in L3.
+        spawn_args:
+          sub_mode: true                     # child skips its own user_review
+        transitions:
+          on_all_complete: dev_pick_task
+          on_empty_iterator: dev_pick_task
+          on_child_spec_defect: emit_spec_defect
+          on_child_stuck: emit_spec_defect
+
+      - id: dev_pick_task
+        agent: developer
+        produces: [code, unit_tests]
+        description: "Grab next unchecked task from task_list, write code + unit tests"
+        transitions: { on_complete: qa }
+
+      - id: qa
+        agent: qa
+        produces: [functional_tests, test_results]
+        description: "Write and run functional tests from spec contract only"
+        transitions: { on_complete: impl_validate }
+
+      - id: impl_validate
+        agent: impl_validator
+        description: "Validate Dev + QA work; on failure classify bug-in-code | bug-in-test | mismatch"
+        transitions:
+          on_pass_more_tasks: dev_pick_task
+          on_pass_all_done: complete
+          on_fail: dev_retry
+
+      - id: dev_retry
+        agent: developer
+        retry_of: dev_pick_task
+        max_retries: 3
+        transitions:
+          on_complete: qa
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        description: "Short-circuit to nearest Orchestrator ancestor with rationale"
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent                  # nearest ancestor that can handle
+
+      - id: complete
+        type: terminal
+
+  # ---------------------------------------------------------------------------
+  # Research thread. Chained + bookended + Solo.
+  # No implementation; produces a report.
+  # ---------------------------------------------------------------------------
+  research:
+    description: "Investigate a topic, produce a report. No code written."
+    axes:
+      shape: chained
+      autonomy: bookended
+      composition: solo
+    can_spawn: []
+    spawnable_as_child: true
+    supervision: { $include: "./.agentic/supervision/research.yaml" }
+
+    stages:
+      - id: scope_interview
+        agent: orchestrator
+        type: interactive
+        description: "Clarify research question and scope with user"
+        output_artifact: research_scope
+        transitions: { on_complete: plan_gen }
+
+      - id: plan_gen
+        agent: researcher
+        produces: [research_plan]
+        description: "Draft plan: sources, questions, methodology, deliverable shape"
+        transitions: { on_complete: plan_review }
+
+      - id: plan_review
+        agent: orchestrator
+        type: checkpoint
+        description: "User reviews research plan before execution"
+        surfaces: [research_plan]
+        actions: [approve, reject, request_changes]
+        transitions: { on_complete: plan_validate }
+
+      - id: plan_validate
+        agent: spec_validator
+        description: "Spec-mode validator checks plan viability"
+        transitions:
+          on_pass: execute
+          on_fail: plan_gen_retry
+
+      - id: plan_gen_retry
+        agent: researcher
+        retry_of: plan_gen
+        max_retries: 3
+        transitions:
+          on_complete: plan_validate
+          on_exhausted: emit_spec_defect
+
+      - id: execute
+        agent: researcher
+        produces: [research_report]
+        description: "Execute plan, produce report"
+        transitions: { on_complete: report_validate }
+
+      - id: report_validate
+        agent: impl_validator
+        description: "Impl-mode validator checks report meets plan deliverable shape"
+        transitions:
+          on_pass: complete
+          on_fail: execute_retry
+
+      - id: execute_retry
+        agent: researcher
+        retry_of: execute
+        max_retries: 3
+        transitions:
+          on_complete: report_validate
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent
+
+      - id: complete
+        type: terminal
+
+  # ---------------------------------------------------------------------------
+  # Audit thread. Chained + zero-touch + Solo.
+  # Reviews a target against criteria, emits findings.
+  # ---------------------------------------------------------------------------
+  audit:
+    description: "Review code/docs/infra against criteria, emit findings."
+    axes:
+      shape: chained
+      autonomy: zero_touch
+      composition: solo
+    can_spawn: []
+    spawnable_as_child: true
+    supervision: { $include: "./.agentic/supervision/audit.yaml" }
+
+    stages:
+      - id: criteria_load
+        agent: orchestrator
+        type: interactive
+        description: "Load or derive audit criteria from user input"
+        output_artifact: audit_criteria
+        transitions: { on_complete: execute }
+
+      - id: execute
+        agent: auditor
+        produces: [audit_findings]
+        description: "Review target against criteria; emit findings doc"
+        transitions: { on_complete: findings_validate }
+
+      - id: findings_validate
+        agent: impl_validator
+        description: "Check findings cover all criteria, cite evidence"
+        transitions:
+          on_pass: complete
+          on_fail: execute_retry
+
+      - id: execute_retry
+        agent: auditor
+        retry_of: execute
+        max_retries: 3
+        transitions:
+          on_complete: findings_validate
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent
+
+      - id: complete
+        type: terminal
+
+  # ---------------------------------------------------------------------------
+  # docs/Passes 2+3 — atomic LLM threads spawned by the Python driver
+  # (`agentic.docs.generate`). Each is LLM-only per Option B: write →
+  # validate → terminal. The driver (`HarnessSpawner.spawn`) owns cache
+  # diffs, folder walk, summary-tree assembly, and coverage validation.
+  # See designs/docs_passes_2_3_delta.md §0.
+  # ---------------------------------------------------------------------------
+
+  doc_folder_summary:
+    description: "Write one folder's folder_summary.md from its Pass-1 contract, child summaries, and optional README."
+    axes:
+      shape: atomic
+      autonomy: zero_touch
+      composition: solo
+    can_spawn: []
+    spawnable_as_child: true
+    supervision: { $include: "./.agentic/supervision/doc-folder-summary.yaml" }
+
+    # Expected spawn_args from the driver — documentary only; not schema-
+    # validated in L0. See generate.py Pass-2 dispatch site.
+    # inputs: [folder_rel_path, project_root, output_root,
+    #          pass1_contract_path, child_summary_paths, readme_path]
+
+    stages:
+      - id: write_summary
+        agent: doc_folder_summarizer
+        produces: [folder_summary]
+        description: "Write folder_summary.md for this one folder."
+        prompt: |
+          Write the folder summary for {folder_rel_path}.
+
+          Read the Pass-1 contract at {pass1_contract_path}. It is the
+          authoritative mechanical inventory of this folder.
+
+          Read each child folder_summary already written:
+          {child_summary_paths}
+
+          If a README exists at {readme_path}, read it for human-authored
+          intent. (The path will be the literal string "None" if no
+          README is present — skip in that case.)
+
+          Write the result to
+          {output_root}/{folder_rel_path}/folder_summary.md with the
+          sections described in your agent instructions.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: validate
+        agent: impl_validator
+        description: "Check the folder summary exists, has the required sections, and grounds its claims."
+        prompt: |
+          The agent for stage write_summary just wrote a folder summary
+          at {output_root}/{folder_rel_path}/folder_summary.md.
+
+          Validate it against four criteria:
+
+          1. The file exists and is non-empty.
+          2. Sections in order: "# {folder_rel_path}" heading, then
+             "## Purpose", then "## Key modules", then (only if child
+             summaries were provided) "## Child folders".
+          3. Every module name in "## Key modules" appears in the
+             Pass-1 contract at {pass1_contract_path}.
+          4. Every child folder named in "## Child folders" appears in
+             the list of child summary paths.
+
+          PASS if all four hold. FAIL otherwise, naming the violated
+          criterion.
+
+          Emit a structured response: transition_event="on_pass" on
+          pass, "on_fail" on fail. Leave artifacts empty ({{}}) — this
+          stage declares no produces.
+        transitions:
+          on_pass: complete
+          on_fail: write_summary_retry
+
+      - id: write_summary_retry
+        agent: doc_folder_summarizer
+        retry_of: write_summary
+        max_retries: 1
+        produces: [folder_summary]
+        prompt: |
+          The prior attempt to write the folder summary for
+          {folder_rel_path} failed validation. Write it again, following
+          your agent instructions exactly.
+
+          Pass-1 contract: {pass1_contract_path}
+          Child summaries: {child_summary_paths}
+          README (or literal "None"): {readme_path}
+
+          Write to {output_root}/{folder_rel_path}/folder_summary.md with
+          the sections described in your agent instructions. Common
+          validation failures: missing "## Purpose" / "## Key modules"
+          headings, module names that don't appear in the Pass-1
+          contract, or including a "## Child folders" section when no
+          child summary paths were provided.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        description: "Signal the driver that this folder cannot be summarized."
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent
+
+      - id: complete
+        type: terminal
+
+  doc_project_overview:
+    description: "Write project_overview.md from the full folder-summary tree the driver has pre-assembled."
+    axes:
+      shape: atomic
+      autonomy: zero_touch
+      composition: solo
+    can_spawn: []
+    spawnable_as_child: true
+    supervision: { $include: "./.agentic/supervision/doc-project-overview.yaml" }
+
+    # Expected spawn_args: [output_root, summary_tree_path]
+
+    stages:
+      - id: write_overview
+        agent: doc_project_overviewer
+        produces: [project_overview]
+        description: "Write project_overview.md synthesizing the full folder-summary tree."
+        prompt: |
+          Write the project overview.
+
+          Read the pre-assembled summary tree at {summary_tree_path}.
+          It is a JSON map keyed by folder-rel-path (empty string = the
+          project root) to {{summary_text, children}} records.
+
+          Write the result to {output_root}/project_overview.md with
+          the sections described in your agent instructions.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: validate
+        agent: impl_validator
+        description: "Check project_overview.md exists, has the required sections, and grounds its claims in the summary tree."
+        prompt: |
+          The agent for stage write_overview just wrote
+          {output_root}/project_overview.md.
+
+          Validate it against these criteria:
+
+          1. The file exists and is non-empty.
+          2. Sections in order: a top-level "# ..." heading, then
+             "## What this project does", then "## Architecture at a
+             glance", then "## Where to start reading".
+          3. Every folder-rel-path cited in the overview appears as a
+             key in the summary tree at {summary_tree_path}.
+
+          PASS if all three hold. FAIL otherwise, naming the violated
+          criterion.
+
+          Emit a structured response: transition_event="on_pass" on
+          pass, "on_fail" on fail. Leave artifacts empty ({{}}) — this
+          stage declares no produces.
+        transitions:
+          on_pass: complete
+          on_fail: write_overview_retry
+
+      - id: write_overview_retry
+        agent: doc_project_overviewer
+        retry_of: write_overview
+        max_retries: 1
+        produces: [project_overview]
+        prompt: |
+          The prior attempt to write the project overview failed
+          validation. Write it again, following your agent instructions
+          exactly.
+
+          Summary tree: {summary_tree_path}
+
+          Write to {output_root}/project_overview.md with the sections
+          described in your agent instructions. Common validation
+          failures: missing the required "## What this project does" /
+          "## Architecture at a glance" / "## Where to start reading"
+          headings, or citing folder-rel-paths that don't appear in the
+          summary tree.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        description: "Signal the driver that the project overview cannot be written."
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent
+
+      - id: complete
+        type: terminal
+
+  doc_folder_ties_in:
+    description: "Append one folder's 'Role in project' section to its folder_summary.md, grounded in project_overview.md."
+    axes:
+      shape: atomic
+      autonomy: zero_touch
+      composition: solo
+    can_spawn: []
+    spawnable_as_child: true
+    # Reuses the tight per-folder supervision — work shape matches
+    # doc_folder_summary (one LLM edit + one validator).
+    supervision: { $include: "./.agentic/supervision/doc-folder-summary.yaml" }
+
+    # Expected spawn_args: [folder_rel_path, output_root,
+    #                       project_overview_path, folder_summary_path]
+
+    stages:
+      - id: write_appendix
+        agent: doc_folder_ties_in_writer
+        produces: [folder_appendix]
+        description: "Append the '## Role in project' section to this folder's folder_summary.md."
+        prompt: |
+          Append the "## Role in project" appendix to the folder
+          summary for {folder_rel_path}.
+
+          Read {project_overview_path} for the project's top-level
+          narrative.
+
+          Read {folder_summary_path} for this folder's existing
+          summary.
+
+          Append (edit-only, at the file's tail) the appendix section
+          described in your agent instructions.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: validate
+        agent: impl_validator
+        description: "Check the appendix is present at the tail, heading-correct, and grounded in the overview."
+        prompt: |
+          The agent for stage write_appendix just edited
+          {folder_summary_path} to append a "## Role in project"
+          section.
+
+          Validate against these criteria:
+
+          1. The file ends with a section whose heading is exactly
+             "## Role in project".
+          2. The earlier sections of the file (heading, "## Purpose",
+             "## Key modules", optional "## Child folders") are
+             present and appear before the appendix.
+          3. The appendix body references the project's architectural
+             framing from {project_overview_path}, not invented
+             architecture.
+
+          PASS if all three hold. FAIL otherwise, naming the violated
+          criterion.
+
+          Emit a structured response: transition_event="on_pass" on
+          pass, "on_fail" on fail. Leave artifacts empty ({{}}) — this
+          stage declares no produces.
+        transitions:
+          on_pass: complete
+          on_fail: write_appendix_retry
+
+      - id: write_appendix_retry
+        agent: doc_folder_ties_in_writer
+        retry_of: write_appendix
+        max_retries: 1
+        produces: [folder_appendix]
+        prompt: |
+          The prior attempt to append the "## Role in project" section
+          to {folder_summary_path} failed validation. Write it again,
+          following your agent instructions exactly.
+
+          Project overview: {project_overview_path}
+          Folder summary (append target): {folder_summary_path}
+
+          Append "## Role in project" at the file's tail (edit-only),
+          grounded in the project overview. Common validation failures:
+          missing or misspelled "## Role in project" heading, placement
+          not at the tail, or the body invents architecture not in the
+          overview.
+        transitions:
+          on_complete: validate
+          on_exhausted: emit_spec_defect
+
+      - id: emit_spec_defect
+        type: handoff
+        handoff_kind: spec_defect
+        description: "Signal the driver that this folder's ties-in cannot be written."
+        transitions: { on_complete: escalate_to_parent }
+
+      - id: escalate_to_parent
+        type: escalate
+        target: parent
+
+      - id: complete
+        type: terminal
+
+# -----------------------------------------------------------------------------
+# Handoff kinds. First-class primitive — any stage may emit these.
+# -----------------------------------------------------------------------------
+handoffs:
+  phase_complete:
+    routes_to: next_stage
+    consumes_retry: false
+  retry_exhausted:
+    routes_to: emit_spec_defect
+    consumes_retry: false
+  spec_defect:
+    routes_to: nearest_orchestrator_ancestor
+    consumes_retry: false
+    requires_rationale: true
+  user_review_required:
+    routes_to: nearest_orchestrator_ancestor
+    consumes_retry: false
+    requires_rationale: true
+    # Emitted by sub-mode children when their Spec Gen detects material deviation
+    # from the parent-approved manifest. User adjudicates and resumes or reshapes.
+
+# -----------------------------------------------------------------------------
+# Permission references (see Section 6).
+# -----------------------------------------------------------------------------
+permissions:
+  orchestrator_perms: { $include: "./.agentic/permissions/orchestrator.yaml" }
+  spec_gen_perms: { $include: "./.agentic/permissions/spec-gen.yaml" }
+  developer_perms: { $include: "./.agentic/permissions/developer.yaml" }
+  qa_perms: { $include: "./.agentic/permissions/qa.yaml" }
+  validator_spec_perms: { $include: "./.agentic/permissions/validator-spec.yaml" }
+  validator_impl_perms: { $include: "./.agentic/permissions/validator-impl.yaml" }
+  researcher_perms: { $include: "./.agentic/permissions/researcher.yaml" }
+  auditor_perms: { $include: "./.agentic/permissions/auditor.yaml" }
+  doc_folder_summarizer_perms: { $include: "./.agentic/permissions/doc-folder-summarizer.yaml" }
+  doc_project_overviewer_perms: { $include: "./.agentic/permissions/doc-project-overviewer.yaml" }
+  doc_folder_ties_in_writer_perms: { $include: "./.agentic/permissions/doc-folder-ties-in-writer.yaml" }
+
+# -----------------------------------------------------------------------------
+# Validator criteria pointers (prompt files live alongside agent prompts).
+# -----------------------------------------------------------------------------
+validators:
+  spec_mode:
+    prompt_file: "./.agentic/validators/spec-mode.md"
+    criteria_anchors:
+      - spec_completeness
+      - acceptance_criteria_testability
+      - task_list_granularity
+      - contract_explicitness
+  impl_mode:
+    prompt_file: "./.agentic/validators/impl-mode.md"
+    criteria_anchors:
+      - code_matches_spec
+      - unit_tests_nontrivial
+      - functional_tests_exercise_contract
+      - failure_triage           # bug-in-code | bug-in-test | functional-mismatch
+
+# -----------------------------------------------------------------------------
+# L4 preparation. These fields are unused in L0 runtime but their presence
+# is required so L4 (GA engine) can discover the mutation surface later.
+# Keep the vocabulary stable even though the behavior ships later.
+# -----------------------------------------------------------------------------
+mutable_fields:
+  # Fields the GA may tune without breaking the schema.
+  - "agents[].model"
+  - "agents[].prompt_file"           # treated as content-addressable
+  - "threads[].supervision.*"
+  - "threads[].stages[].max_retries"
+  - "validators[].criteria_anchors"
+
+fitness_emitters:
+  # Paths where run metrics land; scorers read these.
+  run_log: "./.agentic/metrics/run.jsonl"
+  exit_summary: "./.agentic/metrics/summary.json"
+  # Metrics: run_id, exit_code, tasks_completed, retries_used, escalations,
+  #          wall_time_s, tokens_total, stuck_events, spec_defects_emitted.

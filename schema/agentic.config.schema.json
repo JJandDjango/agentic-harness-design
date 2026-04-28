@@ -1,0 +1,367 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentic.local/schemas/agentic.config.schema.json",
+  "title": "Agentic Config",
+  "description": "Schema for agentic.config.yaml — the single source of truth for the agentic harness.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project",
+    "paths",
+    "capabilities",
+    "agents",
+    "root_thread",
+    "threads",
+    "handoffs",
+    "permissions"
+  ],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0",
+      "description": "Pre-1.0 unstable. No migration shims."
+    },
+    "project": {
+      "$ref": "#/$defs/project"
+    },
+    "paths": {
+      "$ref": "#/$defs/paths"
+    },
+    "capabilities": {
+      "type": "object",
+      "description": "LLM-agnostic capability layer.",
+      "additionalProperties": {
+        "$ref": "#/$defs/capability"
+      }
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/agent"
+      },
+      "minItems": 1
+    },
+    "root_thread": {
+      "type": "string",
+      "description": "Name of the entry-point thread."
+    },
+    "threads": {
+      "type": "object",
+      "description": "Named thread definitions.",
+      "additionalProperties": {
+        "$ref": "#/$defs/thread"
+      }
+    },
+    "handoffs": {
+      "type": "object",
+      "description": "Named handoff kinds.",
+      "additionalProperties": {
+        "$ref": "#/$defs/handoff_kind"
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "description": "Named permission sets — values may be $include references or inline objects.",
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/include_ref" },
+          { "type": "object" }
+        ]
+      }
+    },
+    "validators": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/validator_def"
+      }
+    },
+    "mutable_fields": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "fitness_emitters": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  },
+
+  "$defs": {
+    "include_ref": {
+      "type": "object",
+      "required": ["$include"],
+      "properties": {
+        "$include": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+
+    "project": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "description": { "type": "string" },
+        "root": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+
+    "paths": {
+      "type": "object",
+      "properties": {
+        "handoff": { "type": "string" },
+        "spec_doc": { "type": "string" },
+        "task_list": { "type": "string" },
+        "agent_prompts_dir": { "type": "string" },
+        "validator_prompts_dir": { "type": "string" },
+        "permissions_dir": { "type": "string" },
+        "runtime_dir": { "type": "string" },
+        "metrics_dir": { "type": "string" },
+        "archive_dir": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+
+    "capability": {
+      "type": "object",
+      "required": ["provider_bindings"],
+      "properties": {
+        "description": { "type": "string" },
+        "provider_bindings": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "additionalProperties": true
+    },
+
+    "agent": {
+      "type": "object",
+      "required": ["name", "role", "mode", "model", "prompt_file", "permissions"],
+      "properties": {
+        "name": { "type": "string" },
+        "role": { "type": "string" },
+        "mode": {
+          "type": "string",
+          "enum": ["interactive", "headless"]
+        },
+        "model": { "type": "string" },
+        "provider": { "type": "string" },
+        "provider_config": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "prompt_file": { "type": "string" },
+        "permissions": { "type": "string" },
+        "validator_mode": {
+          "type": "string",
+          "enum": ["spec", "impl"]
+        }
+      },
+      "additionalProperties": true
+    },
+
+    "thread_axes": {
+      "type": "object",
+      "required": ["shape", "autonomy", "composition"],
+      "properties": {
+        "shape": {
+          "type": "string",
+          "enum": ["atomic", "chained", "graph"]
+        },
+        "autonomy": {
+          "type": "string",
+          "enum": ["bookended", "long", "zero_touch"]
+        },
+        "composition": {
+          "type": "string",
+          "enum": ["solo", "parallel", "fusion", "big"]
+        }
+      },
+      "additionalProperties": false
+    },
+
+    "thread": {
+      "type": "object",
+      "required": ["axes", "can_spawn", "spawnable_as_child", "supervision", "stages"],
+      "properties": {
+        "description": { "type": "string" },
+        "axes": { "$ref": "#/$defs/thread_axes" },
+        "agent": { "type": "string" },
+        "can_spawn": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "spawnable_as_child": { "type": "boolean" },
+        "supervision": {
+          "oneOf": [
+            { "$ref": "#/$defs/include_ref" },
+            { "type": "object" }
+          ]
+        },
+        "stages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/stage" },
+          "minItems": 1
+        }
+      },
+      "additionalProperties": true
+    },
+
+    "stage": {
+      "type": "object",
+      "required": ["id"],
+      "properties": {
+        "id": { "type": "string" },
+        "description": { "type": "string" },
+        "transitions": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "produces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]+\\??$"
+          }
+        },
+        "retry_of": { "type": "string" },
+        "max_retries": { "type": "integer", "minimum": 1 }
+      },
+      "oneOf": [
+        { "$ref": "#/$defs/stage_regular" },
+        { "$ref": "#/$defs/stage_checkpoint" },
+        { "$ref": "#/$defs/stage_interactive" },
+        { "$ref": "#/$defs/stage_spawn" },
+        { "$ref": "#/$defs/stage_spawn_each" },
+        { "$ref": "#/$defs/stage_handoff" },
+        { "$ref": "#/$defs/stage_escalate" },
+        { "$ref": "#/$defs/stage_terminal" }
+      ]
+    },
+
+    "stage_regular": {
+      "properties": {
+        "type": { "const": "regular" },
+        "agent": { "type": "string" }
+      },
+      "required": ["agent"],
+      "not": {
+        "required": ["type"]
+      }
+    },
+
+    "stage_checkpoint": {
+      "properties": {
+        "type": { "const": "checkpoint" },
+        "agent": { "type": "string" },
+        "surfaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "actions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        }
+      },
+      "required": ["type", "agent", "surfaces", "actions"],
+      "not": {
+        "required": ["output_artifact"]
+      }
+    },
+
+    "stage_interactive": {
+      "properties": {
+        "type": { "const": "interactive" },
+        "agent": { "type": "string" },
+        "output_artifact": { "type": "string" }
+      },
+      "required": ["type", "agent", "output_artifact"],
+      "not": {
+        "anyOf": [
+          { "required": ["surfaces"] },
+          { "required": ["actions"] }
+        ]
+      }
+    },
+
+    "stage_spawn": {
+      "properties": {
+        "type": { "const": "spawn" },
+        "child_thread": { "type": "string" }
+      },
+      "required": ["type", "child_thread"]
+    },
+
+    "stage_spawn_each": {
+      "properties": {
+        "type": { "const": "spawn_each" },
+        "child_thread": { "type": "string" },
+        "iterator": { "type": "string" },
+        "execution": {
+          "type": "string",
+          "enum": ["sequential", "parallel"]
+        },
+        "skip_if_empty": { "type": "boolean" },
+        "spawn_args": { "type": "object" }
+      },
+      "required": ["type", "child_thread", "iterator", "execution"]
+    },
+
+    "stage_handoff": {
+      "properties": {
+        "type": { "const": "handoff" },
+        "handoff_kind": { "type": "string" }
+      },
+      "required": ["type", "handoff_kind"]
+    },
+
+    "stage_escalate": {
+      "properties": {
+        "type": { "const": "escalate" },
+        "target": { "type": "string" }
+      },
+      "required": ["type", "target"]
+    },
+
+    "stage_terminal": {
+      "properties": {
+        "type": { "const": "terminal" }
+      },
+      "required": ["type"],
+      "not": {
+        "anyOf": [
+          { "required": ["agent"] },
+          { "required": ["transitions"] }
+        ]
+      }
+    },
+
+    "handoff_kind": {
+      "type": "object",
+      "required": ["routes_to", "consumes_retry"],
+      "properties": {
+        "routes_to": { "type": "string" },
+        "consumes_retry": { "type": "boolean" },
+        "requires_rationale": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+
+    "validator_def": {
+      "type": "object",
+      "required": ["prompt_file"],
+      "properties": {
+        "prompt_file": { "type": "string" },
+        "criteria_anchors": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

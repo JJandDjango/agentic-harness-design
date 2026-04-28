@@ -1,0 +1,44 @@
+schema_version: "0.1.0"
+name: doc_project_overviewer_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - search_files
+  block:
+    - edit_file
+    - run_shell
+    - search_content
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "docs-output/**/folder_summary.md"
+      - "docs-output/summary_tree.json"
+      - "docs-output/**/what_is_implemented.md"
+    deny:
+      - "src/**"
+      - "agentic/**/*.py"
+      - "tests/**"
+  write:
+    allow:
+      - "docs-output/project_overview.md"
+    deny:
+      - "docs-output/**/folder_summary.md"
+      - "docs-output/.cache.json"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

@@ -1,0 +1,38 @@
+schema_version: "0.1.0"
+name: orchestrator_perms
+mode: interactive
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - edit_file
+    - search_content
+    - search_files
+    - web_fetch
+    - spawn_thread
+  block:
+    - run_shell
+
+filesystem:
+  read:
+    allow:
+      - "**"
+    deny: []
+  write:
+    allow:
+      - "handoff_report.md"
+      - "docs/spec/**"
+      - ".agentic/runtime/**"
+    deny:
+      - "src/**"
+      - "tests/**"
+
+network:
+  allow_outbound: true
+  allowed_hosts: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

@@ -1,0 +1,51 @@
+schema_version: "0.1.0"
+name: doc_folder_ties_in_writer_perms
+mode: headless
+
+# Per-child path templating is deferred (gap 3 in the Passes 2+3 delta
+# design §0.6 / §5.3). The write scope below is broader than one file —
+# any folder_summary.md under docs-output. Tighten to the exact child
+# target once the permission resolver supports {spawn_args.key}
+# substitution. The agent prompt explicitly constrains the writer to
+# its assigned folder in the interim.
+
+tools:
+  allow:
+    - read_file
+    - edit_file
+    - search_files
+  block:
+    - write_file
+    - run_shell
+    - search_content
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "docs-output/project_overview.md"
+      - "docs-output/**/folder_summary.md"
+    deny:
+      - "src/**"
+      - "agentic/**/*.py"
+      - "tests/**"
+  write:
+    allow:
+      - "docs-output/**/folder_summary.md"
+    deny:
+      - "docs-output/project_overview.md"
+      - "docs-output/summary_tree.json"
+      - "docs-output/.cache.json"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

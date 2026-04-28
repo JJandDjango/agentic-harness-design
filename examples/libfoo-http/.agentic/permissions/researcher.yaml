@@ -1,0 +1,38 @@
+schema_version: "0.1.0"
+name: researcher_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - edit_file
+    - search_content
+    - search_files
+    - web_fetch
+  block:
+    - run_shell
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "docs/**"
+      - "handoff_report.md"
+    deny: []
+  write:
+    allow:
+      - "docs/research/**"
+      - "handoff_report.md"
+    deny:
+      - "src/**"
+      - "tests/**"
+
+network:
+  allow_outbound: true
+  allowed_hosts: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

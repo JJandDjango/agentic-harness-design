@@ -1,0 +1,47 @@
+schema_version: "0.1.0"
+name: doc_folder_summarizer_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - write_file
+    - search_files
+  block:
+    - edit_file
+    - run_shell
+    - search_content
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      # Docs output tree — Pass-1 contracts and already-written child summaries.
+      - "docs-output/**/what_is_implemented.md"
+      - "docs-output/**/folder_summary.md"
+      # Source READMEs — the one narrative signal from the source side.
+      - "**/README.md"
+    deny:
+      # No code reads. Pass-1 contract is authoritative.
+      - "src/**"
+      - "agentic/**/*.py"
+      - "tests/**"
+  write:
+    allow:
+      - "docs-output/**/folder_summary.md"
+    deny:
+      - "docs-output/project_overview.md"
+      - "docs-output/.cache.json"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

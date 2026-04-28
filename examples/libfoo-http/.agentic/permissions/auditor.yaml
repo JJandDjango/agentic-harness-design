@@ -1,0 +1,35 @@
+schema_version: "0.1.0"
+name: auditor_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - search_content
+    - search_files
+  block:
+    - write_file
+    - edit_file
+    - run_shell
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "**"
+    deny: []
+  write:
+    allow:
+      - "docs/audit/**"
+      - "handoff_report.md"
+    deny: []
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true

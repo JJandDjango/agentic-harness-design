@@ -1,0 +1,36 @@
+schema_version: "0.1.0"
+name: doc_folder_summary_supervision
+
+self:
+  heartbeat:
+    path_template: "{runtime_dir}/{thread_id}.heartbeat"
+    interval_seconds: 15
+    silent_timeout_seconds: 120
+  stuck_detectors:
+    - kind: no_state_change
+      window_seconds: 120
+      min_tool_calls: 2
+    - kind: repeated_tool_failures
+      threshold: 3
+    - kind: bash_subprocess_timeout
+      max_seconds: 180
+    - kind: expected_resource_missing
+      retry_threshold: 2
+  on_self_stuck:
+    action: emit_handoff
+    handoff_kind: spec_defect
+    include_diagnostic: true
+
+cancellation:
+  grace_period_seconds: 15
+  on_cancel:
+    cascade_to_children: false
+    preserve_state: true
+  on_force_kill:
+    emit_synthetic_handoff: true
+  triggers:
+    - sigint
+    - sigterm
+    - budget_exhausted
+    - user_cancel_command
+    - parent_cancelled

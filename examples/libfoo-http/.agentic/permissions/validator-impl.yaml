@@ -1,0 +1,47 @@
+schema_version: "0.1.0"
+name: validator_impl_perms
+mode: headless
+
+tools:
+  allow:
+    - read_file
+    - search_content
+    - search_files
+    - run_shell
+  block:
+    - write_file
+    - edit_file
+    - web_fetch
+    - spawn_thread
+
+filesystem:
+  read:
+    allow:
+      - "src/**"
+      - "tests/**"
+      - "docs/spec/**"
+      - "handoff_report.md"
+      - "docs-output/**"
+    deny: []
+  write:
+    allow: []
+    deny:
+      - "**"
+
+network:
+  allow_outbound: false
+  allowed_hosts: []
+
+pre_authorized:
+  shell_commands:
+    - executable: pytest
+      description: "Run test suite for validation"
+      required_first_arg:
+        - starts_with: "tests/"
+      allow_flags: ["-v", "--tb=*", "-q"]
+      max_args: 10
+
+on_denied_action:
+  policy: emit_handoff
+  handoff_kind: spec_defect
+  include_context: true
