@@ -79,9 +79,26 @@
       "type": "array",
       "items": { "type": "string" }
     },
+    "anchor_catalog": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Project-level catalog of anchor identifiers eligible for §3.5 Mode B `add` mutations on `validators[].criteria_anchors`. Free-form anchor names are out of scope; the prompt_mutator may only add catalog entries. Optional — required only when the engine's chooser picks `add` for a CRITERIA_ANCHORS target."
+    },
     "fitness_emitters": {
       "type": "object",
       "additionalProperties": { "type": "string" }
+    },
+    "runtime": {
+      "type": "object",
+      "description": "Per-run runtime defaults used by /iter-init and the harness CLI.",
+      "properties": {
+        "max_budget_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Per-iter USD cost ceiling. Honored by the harness CLI when --max-budget-usd is absent. Lower-priority than the --max-budget-usd flag; higher-priority than DEFAULT_MAX_BUDGET_USD (5.00)."
+        }
+      },
+      "additionalProperties": true
     }
   },
 
@@ -157,6 +174,11 @@
         "validator_mode": {
           "type": "string",
           "enum": ["spec", "impl"]
+        },
+        "max_budget_usd": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Per-agent USD cost ceiling passed to --max-budget-usd. Overrides the factory-level uniform cap. Absent means use the factory default (DEFAULT_MAX_BUDGET_USD = 5.00)."
         }
       },
       "additionalProperties": true
@@ -244,9 +266,15 @@
     "stage_regular": {
       "properties": {
         "type": { "const": "regular" },
-        "agent": { "type": "string" }
+        "agent": { "type": "string" },
+        "validator_kind": { "type": "string" }
       },
-      "required": ["agent"],
+      "if": {
+        "not": { "required": ["validator_kind"] }
+      },
+      "then": {
+        "required": ["agent"]
+      },
       "not": {
         "required": ["type"]
       }
@@ -306,7 +334,10 @@
           "enum": ["sequential", "parallel"]
         },
         "skip_if_empty": { "type": "boolean" },
-        "spawn_args": { "type": "object" }
+        "spawn_args": { "type": "object" },
+        "max_parallelism": { "type": "integer", "minimum": 1 },
+        "max_retry_backoff_ms": { "type": "integer", "minimum": 0 },
+        "max_retries_per_child": { "type": "integer", "minimum": 0 }
       },
       "required": ["type", "child_thread", "iterator", "execution"]
     },

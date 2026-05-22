@@ -22,8 +22,9 @@
 - Docker orchestration (L3).
 - GA self-improvement engine (L4).
 - CI integration (L1).
+- Session control plane for peer Claude Code processes (L5).
 
-L0 must be buildable and usable standalone. Everything L1-L4 needs from L0 is declared now (stable IDs, mutable-field annotations, fitness-emission paths, containerizability) so we don't retrofit later.
+L0 must be buildable and usable standalone. Everything L1-L5 needs from L0 is declared now (stable IDs, mutable-field annotations, fitness-emission paths, containerizability) so we don't retrofit later. Note that L5 is structurally a sibling tier rather than a downstream one — its ordering is staging convenience, not a dependency claim. See §11 staging note.
 
 ---
 
@@ -917,8 +918,9 @@ Unchanged in role. Carried from the prior proposal with the fixes already identi
 11. Every project root = Big-capable Orchestrator thread.
 12. Plugin format (L2) = agnostic bundle + Claude Code emitter + agnostic emitter.
 13. GA target (L4) = harness + downstream projects indistinguishably.
-14. Staging: L0 → L1 → L2 → L3 → L4.
-15. v0.1 ships `dev_orchestrator`, `dev`, `research`, `audit` threads.
+14. Session control (L5) = start / list / kill peer Claude Code processes from inside a harness session; orthogonal to pipeline scaling, slotted at the end for staging convenience only.
+15. Staging: L0 → L1 → L2 → L3 → L4 → L5. Linear ordering reflects priority, not dependency — L5 has no prerequisites among L1-L4 and could be picked up opportunistically if peer-session pain (e.g. hung sessions, cross-project orchestration) becomes a recurring issue.
+16. v0.1 ships `dev_orchestrator`, `dev`, `research`, `audit` threads.
 
 ---
 
@@ -948,7 +950,7 @@ The L0 ships when all of these are true:
 - [ ] Root Orchestrator can spawn each of the three child threads, receive their completion/escalation handoffs, and resume `pick_feature`.
 - [ ] `dev` thread, given a spec doc and task list, completes at least one real task end-to-end with Dev + QA asymmetry verified (QA cannot read `src/**`, Dev cannot read `tests/functional/**`).
 - [ ] Handoff report is written at `paths.handoff` on every stage transition in a canonical shape.
-- [ ] Harness runs cleanly inside a Docker container with no hardcoded host paths (forward-compatibility for L3).
+- [x] Harness runs cleanly inside a Docker container with no hardcoded host paths (forward-compatibility for L3).
 - [ ] `mutable_fields` and `fitness_emitters` sections are declared in the config even though L4 doesn't consume them yet (forward-compatibility for L4).
 - [ ] Thread-instance IDs are generated per the Section 7 format and used as filename stems for heartbeat, state, log, and children files in `paths.runtime_dir`.
 - [ ] `$include` expansion is implemented with cycle detection and relative-path resolution; at least one supervision and one permission reference exercise it end-to-end.
@@ -1062,4 +1064,4 @@ Sibling schemas (ship with L1 CI): `metrics.run_event.schema.json` (envelope + d
 
 ## Summary
 
-L0 ships a four-thread framework (`dev_orchestrator` root + `dev` + `research` + `audit`) on a config schema designed from day one to carry the weight of L1-L4. Threads are described by three orthogonal axes; composition values are capabilities, not mandates; supervision is recursive and addresses the user's stated "agents hang silently" pain directly. The scoped MCP FS proxy enforces information asymmetry between Dev and QA without relying on prompt-level politeness. Prompt_lang survives in role but with specific fixes carried over. Pre-1.0 versioning with no migration shims — the schema ships when it survives two real project bootstraps without edits.
+L0 ships a four-thread framework (`dev_orchestrator` root + `dev` + `research` + `audit`) on a config schema designed from day one to carry the weight of L1-L5. Threads are described by three orthogonal axes; composition values are capabilities, not mandates; supervision is recursive and addresses the user's stated "agents hang silently" pain directly. The scoped MCP FS proxy enforces information asymmetry between Dev and QA without relying on prompt-level politeness. Prompt_lang survives in role but with specific fixes carried over. Pre-1.0 versioning with no migration shims — the schema ships when it survives two real project bootstraps without edits. L1-L4 industrialize the pipeline-execution axis (CI, plugins, containers, self-improvement); L5 is the orthogonal session-control plane, slotted at the end of the linear staging by priority but not by dependency.
